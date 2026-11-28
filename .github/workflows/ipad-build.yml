@@ -117,7 +117,7 @@ jobs:
           MDK_BASE_URL: ${{ inputs.mdk_base_url }}
         run: |
           set -euo pipefail
-          flutter build ios --release --no-codesign --no-pub
+          flutter build ios --release --no-codesign --no-pub -v
 
       - name: Package unsigned IPA
         shell: bash
