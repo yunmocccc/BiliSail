@@ -7,7 +7,7 @@ import '../domain/playback_repository.dart';
 import 'live_stream_picker.dart';
 
 String liveQualityLabel(PlaybackSession session, PlaybackMedia media) =>
-    session.requestedQuality == 0
+    session.requestedQuality <= 0
     ? '自动'
     : media.qualityLabels[media.quality] ?? '${media.quality}';
 

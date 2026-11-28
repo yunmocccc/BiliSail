@@ -8,11 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as path;
 
-import '../core/input/shortcut_dispatcher.dart';
 import '../shared/ui/app_dialog.dart';
 import '../shared/ui/responsive_layout_scope.dart';
-import '../core/platform/desktop_window_chrome.dart';
-import '../core/platform/detached_playback_window.dart';
 import '../core/platform/window_service.dart';
 import '../features/auth/application/auth_controller.dart';
 import '../features/downloads/domain/download_models.dart';
@@ -56,7 +53,6 @@ import 'interface_scale.dart';
 import 'dependencies.dart';
 import 'router.dart';
 import 'theme.dart';
-import 'workspace_playback_window.dart';
 
 class BiliApp extends ConsumerStatefulWidget {
   const BiliApp({
@@ -95,25 +91,8 @@ VideoDetail _episodeDetail(PgcSeason season, PgcEpisode episode) => VideoDetail(
 
 class _BiliAppState extends ConsumerState<BiliApp> {
   late final GoRouter _router;
-  late final _input = ShortcutCoordinator(onBossKey: _hideForBossKey);
+  late final _input = ShortcutCoordinator();
   late final AppLifecycleListener _lifecycle;
-  bool _hidingForBossKey = false;
-
-  Future<CommandOutcome> _hideForBossKey() async {
-    final dependencies = widget.dependencies;
-    if (!dependencies.window.hasDesktopWindow) return CommandOutcome.noOp;
-    if (_hidingForBossKey) return CommandOutcome.busy;
-    _hidingForBossKey = true;
-    try {
-      await Future.wait([
-        dependencies.playback.pauseAll(),
-        dependencies.playbackWindow.hideForBossKey(dependencies.window),
-      ]);
-      return CommandOutcome.completed;
-    } finally {
-      _hidingForBossKey = false;
-    }
-  }
 
   @override
   void initState() {
@@ -132,70 +111,6 @@ class _BiliAppState extends ConsumerState<BiliApp> {
     _router = createBiliRouter(
       onExitRequested: widget.dependencies.close,
       onActivateBrowser: () => unawaited(widget.dependencies.window.activate()),
-      playbackWindowBuilder: DetachedPlaybackWindow.isSupported
-          ? (
-              context, {
-              required child,
-              required playback,
-              required keepPlaybackMounted,
-              required activationToken,
-              required onClose,
-              required onBack,
-              required onHome,
-              required onError,
-            }) => DesktopPlaybackWindow(
-              keepPlaybackMounted: keepPlaybackMounted,
-              controller: widget.dependencies.playbackWindow,
-              waitForPlaybackRelease:
-                  widget.dependencies.playback.drainReleases,
-              activationToken: activationToken,
-              onCloseRequested: onClose,
-              onError: onError,
-              wrapPlaybackView: (child) => InterfaceScale(child: child),
-              playback: playback == null
-                  ? null
-                  : WorkspacePlaybackWindow(
-                      theme: Theme.of(context),
-                      wheelScrollAnimation: SmoothScrollScope.animationOf(
-                        context,
-                      ),
-                      wheelDampingRatio: SmoothScrollScope.dampingRatioOf(
-                        context,
-                      ),
-                      chromiumScrollCurve:
-                          SmoothScrollScope.maybeOf(context)?.chromiumCurve ??
-                          ChromiumScrollCurve.easeInOut,
-                      wheelScrollDistanceMultiplier:
-                          SmoothScrollScope.maybeOf(context)
-                              ?.distanceMultiplier ??
-                          1,
-                      wheelScrollDurationMultiplier:
-                          SmoothScrollScope.maybeOf(context)
-                              ?.durationMultiplier ??
-                          defaultWheelScrollDurationMultiplier,
-                      responsiveLayout:
-                          (ref.read(settingsControllerProvider).value ??
-                                  ref.read<AppSettings>(
-                                    settingsDefaultsProvider,
-                                  ))
-                              .responsiveLayout,
-                      shortcuts:
-                          (ref.read(settingsControllerProvider).value ??
-                                  ref.read<AppSettings>(
-                                    settingsDefaultsProvider,
-                                  ))
-                              .shortcuts,
-                      onClose: onClose,
-                      onBossKey: _hideForBossKey,
-                      onBack: onBack,
-                      onHome: onHome,
-                      onActivateBrowser: () =>
-                          unawaited(widget.dependencies.window.activate()),
-                      child: playback,
-                    ),
-              child: child,
-            )
-          : null,
       inputObserver: _input.routes,
       onOpenDownloadDirectory: widget.dependencies.files.canOpenDirectory
           ? widget.dependencies.files.openDirectory
@@ -368,12 +283,6 @@ class _BiliAppState extends ConsumerState<BiliApp> {
           }
         },
       ),
-      windowControlsBuilder: widget.dependencies.window.hasCustomTitleBar
-          ? (_) => const DesktopWindowControls()
-          : null,
-      dragRegionBuilder: widget.dependencies.window.hasCustomTitleBar
-          ? (_, child) => DesktopDragRegion(child: child)
-          : null,
       playerBuilder: (context, detail, part) => Consumer(
         builder: (context, ref, _) {
           final settings =

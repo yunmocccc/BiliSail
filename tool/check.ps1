@@ -52,33 +52,15 @@ Push-Location $repoRoot
 try {
   if ($runLint) {
     & (Join-Path $PSScriptRoot 'test-pub-lockfile.ps1')
-    & (Join-Path $PSScriptRoot 'test-ci-build-plan.ps1')
-    & (Join-Path $PSScriptRoot 'test-build-dependency-command.ps1')
-    & (Join-Path $PSScriptRoot 'test-build-optimization.ps1')
-    & (Join-Path $PSScriptRoot 'test-windows-mux-toolchain.ps1')
-    Invoke-Check node @('--test', 'tool/test-release-ci-reuse.cjs')
-    Invoke-Check node @('--test', 'tool/test-ci-trigger.cjs', 'tool/test-ci-cache-policy.cjs')
-    & (Join-Path $PSScriptRoot 'test-android-version.ps1')
-    & (Join-Path $PSScriptRoot 'test-android-signing.ps1')
-    & (Join-Path $PSScriptRoot 'test-android-development.ps1')
-    & (Join-Path $PSScriptRoot 'test-android-media-notification.ps1')
-    & (Join-Path $PSScriptRoot 'test-windows-installers.ps1')
-    & (Join-Path $PSScriptRoot 'test-windows-architecture.ps1')
-    & (Join-Path $PSScriptRoot 'test-windows-msix-identity.ps1')
-    & (Join-Path $PSScriptRoot 'test-macos-release-validation.ps1')
-    Invoke-Check python @('-m', 'unittest', 'discover', '-s', 'tool', '-p', 'test_macos_*.py')
     & (Join-Path $PSScriptRoot 'test-ios-package-validation.ps1')
+    Invoke-Check python @((Join-Path $PSScriptRoot 'check-ipad-port.py'))
     Invoke-Check python @('-m', 'unittest', 'discover', '-s', 'tool', '-p', 'test_sqlite_assets.py')
-    Invoke-Check python @('-m', 'unittest', 'discover', '-s', 'tool', '-p', 'test_linux_webview.py')
   }
   # A cold Windows SDK can emit pub bootstrap output before the machine JSON.
   Invoke-Check flutter @('--version')
   $sdk = (& flutter --version --machine | ConvertFrom-Json)
   if ($sdk.channel -cne 'main' -or $sdk.frameworkRevision -cne $flutterRevision) {
     throw "This checkout requires Flutter main at $flutterRevision. Found $($sdk.channel) at $($sdk.frameworkRevision)."
-  }
-  if ($runLint) {
-    & (Join-Path $PSScriptRoot 'test-android-toolchain.ps1') -FlutterSdkPath $sdk.flutterRoot
   }
   $pubArgs = @('pub', 'get')
   if ($EnforceLockfile) { $pubArgs += '--enforce-lockfile' }
@@ -97,11 +79,8 @@ try {
   if ($runLint) {
     # Native-source checks resolve the locked package through package_config.
     # A cold CI checkout must finish Pub before loading these test modules.
-    Invoke-Check python @('-m', 'unittest', 'discover', '-s', 'tool', '-p', 'test_ios_*.py')
-    Invoke-Check python @('-m', 'unittest', 'discover', '-s', 'tool', '-p', 'test_windows_media_assets.py')
-    Invoke-Check python @('-m', 'unittest', 'discover', '-s', 'tool', '-p', 'test_apple_texture_handoff.py')
-    Invoke-Check python @('-m', 'unittest', 'discover', '-s', 'tool', '-p', 'test_apple_media_kit.py')
-    Invoke-Check dart @('format', '--output=none', '--set-exit-if-changed', 'lib', 'test', 'integration_test', 'third_party/smooth_scroll_multiplatform/lib', 'third_party/flutter_markdown_plus/lib')
+    Invoke-Check python @('-m', 'unittest', 'discover', '-s', 'tool', '-p', 'test_ios_sideload.py')
+    Invoke-Check dart @('format', '--output=none', '--set-exit-if-changed', 'lib', 'test', 'third_party/smooth_scroll_multiplatform/lib', 'third_party/flutter_markdown_plus/lib')
     foreach ($package in $packages) {
       Push-Location (Join-Path $repoRoot "packages/$package")
       try {

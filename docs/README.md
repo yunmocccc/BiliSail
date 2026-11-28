@@ -1,6 +1,11 @@
 # BiliSail（哔帆）设计文档
 
-常规播放使用 media_kit。Android 10 及以上可为带 JOC 的 Dolby Digital Plus 节目选用系统杜比播放链路。五端能力及设备验证见[杜比全景声播放方案](dolby-atmos-playback.md)。早期 fvp／MDK 的清理与设置兼容见[移除记录](validation/fvp-removal-2026-11-12.md)。
+本仓库是 iPad Air 4 / iPadOS 15.7.2 的个人特化分支，常规播放使用
+**fvp + MDK + VideoToolbox（VT）**。当前入口、解码矩阵、移植文件和构建命令见
+[iPad FVP 说明](ipad-fvp.md)。
+
+下表中的多平台、media_kit、Windows/Android 和旧 fvp 移除记录是上游历史资料，
+不代表当前分支的构建路径。不要依据旧记录重新引入 media_kit 或其他平台代码。
 
 设计与实现日期：2026-10-05。状态：已创建 0.1.0 Windows 预览工程；完整设计仍是后续路线，当前能力与验证边界见 [M0 实测记录](validation/m0-results.md) 和 [根 README](../README.md)。
 
@@ -10,7 +15,6 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [精选视频流接入提案](ui-redesign/featured-video-feed-2026-11-28.md) | Windows 精选与移动 Story 请求、游客抽样、宽窄屏样式稿及播放手势设计 |
 | [互动视频](validation/interactive-video.md) | 剧情节点与片尾选项、同 CID 分支、公开只读验证 |
 | [macOS 评论选图与窗口归属](validation/macos-comment-image-picker-2026-11-18.md) | 显式调用视图、异步 sheet、重入／关闭保护和平台验证边界 |
 | [Windows 评论选图与窗口归属](validation/windows-comment-image-picker-2026-11-18.md) | 显式调用视图、独立 STA、重入／取消／关闭保护与离线回归 |

@@ -1,25 +1,11 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
-import 'package:audio_service_mpris/audio_service_mpris.dart';
 import 'package:flutter/foundation.dart';
 
 import 'system_media_controls.dart';
-import 'windows_media_controls.dart';
 
 Future<SystemMediaControls> createSystemMediaControls() async {
-  if (Platform.isWindows) return WindowsMediaControls();
-  if (Platform.isLinux) {
-    AudioServiceMpris.init(
-      dBusName: 'bilisail',
-      identity: 'BiliSail',
-      desktopEntry: 'dev.bilisail.bilisail',
-      canControl: true,
-      canPlay: true,
-      canPause: true,
-    );
-  }
   final controls = AudioServiceMediaControls();
   controls._errors = AudioService.asyncError.listen(
     (_) => reportSystemMediaFailure(),
@@ -28,17 +14,6 @@ Future<SystemMediaControls> createSystemMediaControls() async {
     await AudioService.init(
       builder: () => controls.handler,
       config: const AudioServiceConfig(
-        androidNotificationChannelId: 'dev.bilisail.bilisail.playback',
-        androidNotificationChannelName: '视频播放',
-        androidNotificationChannelDescription: '播放状态与媒体控制',
-        androidNotificationIcon: 'drawable/ic_media_notification',
-        // A closed page has no source to resume. Do not retain an Android
-        // resumption card or a media-button receiver for the stopped session.
-        androidResumeOnClick: false,
-        // Reopening audio or advancing a playlist briefly pauses the engine.
-        // Keep the foreground service until stop/close so background playback
-        // does not depend on permission to start a new foreground service.
-        androidStopForegroundOnPause: false,
         preloadArtwork: false,
         artDownscaleWidth: 512,
         artDownscaleHeight: 512,

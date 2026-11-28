@@ -16,74 +16,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets(
-    'Android player settings persist the chosen driver and OpenSL mode',
-    (tester) async {
-      final repository = _SettingsRepository();
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
-          child: MaterialApp(
-            home: Builder(
-              builder: (context) => TextButton(
-                onPressed: () => showPlayerSettings(context),
-                child: const Text('配置'),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('配置'));
-      await tester.pumpAndSettle();
-      final driver = find.byType(DropdownButton<AndroidAudioDriver>);
-      final mode = find.byType(DropdownButton<OpenSlPerformanceMode>);
-      final scroll = find
-          .descendant(
-            of: find.byType(ListView).first,
-            matching: find.byType(Scrollable),
-          )
-          .first;
-      await tester.scrollUntilVisible(mode, 220, scrollable: scroll);
-      expect(
-        tester.widget<DropdownButton<AndroidAudioDriver>>(driver).value,
-        AndroidAudioDriver.auto,
-      );
-      expect(
-        tester.widget<DropdownButton<OpenSlPerformanceMode>>(mode).value,
-        OpenSlPerformanceMode.latency,
-      );
-      Future<void> pick(Finder widget, String label) async {
-        await tester.ensureVisible(widget);
-        await tester.pumpAndSettle();
-        await tester.tap(widget);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(label).last);
-        await tester.pumpAndSettle();
-      }
-
-      await pick(mode, 'NONE');
-      await pick(driver, 'AudioTrack');
-      expect(
-        tester.widget<DropdownButton<OpenSlPerformanceMode>>(mode).onChanged,
-        isNull,
-      );
-      expect(repository.settings.androidAudioOutput, (
-        driver: AndroidAudioDriver.audiotrack,
-        mode: OpenSlPerformanceMode.none,
-      ));
-      await pick(driver, 'OpenSL ES');
-      expect(
-        tester.widget<DropdownButton<OpenSlPerformanceMode>>(mode).value,
-        OpenSlPerformanceMode.none,
-      );
-      expect(
-        tester.widget<DropdownButton<OpenSlPerformanceMode>>(mode).onChanged,
-        isNotNull,
-      );
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.android),
-  );
-
   testWidgets('playback cache validates and saves three independent sizes', (
     tester,
   ) async {
@@ -401,18 +333,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(repository.settings.defaultPlaybackRate, 1.75);
         final remove = findMaterialTooltip('删除 1.75x');
-        if (player) {
-          await tester.scrollUntilVisible(
-            remove,
-            -200,
-            scrollable: find
-                .descendant(
-                  of: find.byType(ListView).first,
-                  matching: find.byType(Scrollable),
-                )
-                .first,
-          );
-        }
         await tester.ensureVisible(remove);
         await tester.pumpAndSettle();
         await tester.tap(remove);
@@ -1922,7 +1842,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
-  testWidgets('codec and decoding choices save in a narrow playback page', (
+  testWidgets('codec choices save in a narrow playback page', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -1944,8 +1864,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     for (final (label, codec) in const [
-      ('H.265 / HEVC', VideoCodecPreference.hevc),
-      ('AV1', VideoCodecPreference.av1),
+      ('H.264 / AVC（兼容）', VideoCodecPreference.h264),
+      ('杜比视界（按 HEVC 兼容播放）', VideoCodecPreference.dolbyVision),
     ]) {
       final choice = find.widgetWithText(ChoiceChip, label);
       await tester.ensureVisible(choice);
@@ -1955,13 +1875,8 @@ void main() {
       expect(repository.settings.preferredVideoCodec, codec);
       expect(tester.widget<ChoiceChip>(choice).selected, isTrue);
     }
-    final software = find.widgetWithText(ChoiceChip, '软件解码');
-    await tester.ensureVisible(software);
-    await tester.pumpAndSettle();
-    await tester.tap(software);
-    await tester.pumpAndSettle();
-    expect(repository.settings.videoDecoding, VideoDecodingPreference.software);
-    expect(tester.widget<ChoiceChip>(software).selected, isTrue);
+    expect(find.widgetWithText(ChoiceChip, '软件解码'), findsNothing);
+    expect(find.textContaining('VideoToolbox'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

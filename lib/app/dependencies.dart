@@ -1,4 +1,3 @@
-import '../features/downloads/data/android_public_download_storage.dart';
 import '../features/downloads/data/ios_download_photos_exporter.dart';
 import 'video_card_watch_later.dart';
 
@@ -30,7 +29,6 @@ import '../core/platform/window_service.dart';
 import '../core/platform/app_icon_service.dart';
 import '../core/platform/audio_service_media_controls.dart';
 import '../core/platform/system_media_controls.dart';
-import '../core/platform/detached_playback_window.dart';
 import '../core/platform/file_access_service.dart';
 import '../features/comments/application/comment_image_saver.dart';
 import '../features/comments/data/comment_image_file.dart';
@@ -164,7 +162,6 @@ class AppDependencies {
     this.cardPreviews,
     this.settings,
     this.downloads,
-    this._androidDownloadStorage,
     this.downloadSources,
     this._downloadAccountSubscription,
     this._downloadDiagnosticSubscription,
@@ -188,7 +185,6 @@ class AppDependencies {
   final PlaybackRateMemory playbackRateMemory;
   final PlaybackVolumeMemory playbackVolumeMemory;
   final WindowService window;
-  final playbackWindow = DesktopPlaybackWindowController();
   final DioApiTransport sponsorTransport;
   final PlaybackDiagnosticLog? playbackLog;
   final CoreDiagnosticLog? coreLog;
@@ -198,7 +194,6 @@ class AppDependencies {
   final VideoCardPreviewPlayback cardPreviews;
   final SqliteSettingsRepository settings;
   final SqliteDownloadRepository downloads;
-  final AndroidPublicDownloadStorage? _androidDownloadStorage;
   final ApiDownloadSourceRepository downloadSources;
   final StreamSubscription<Object?> _downloadAccountSubscription;
   final files = const FileAccessService();
@@ -256,7 +251,6 @@ class AppDependencies {
     WindowService? windowOverride,
     CoreDiagnosticLog? coreLog,
   }) async {
-    initializePlayerBackend();
     final window = windowOverride ?? WindowService();
     await window.initialize();
     final database = databaseOverride ?? await AppDatabase.open();
@@ -318,25 +312,15 @@ class AppDependencies {
       accountScope: () => session.accountScope,
       cdnPreference: cdnPreference,
     );
-    final androidDownloadStorage = Platform.isAndroid
-        ? const AndroidPublicDownloadStorage()
-        : null;
-    final iosDownloadPhotos = Platform.isIOS
-        ? IosDownloadPhotosExporter(coreLog)
-        : null;
+    final iosDownloadPhotos = IosDownloadPhotosExporter(coreLog);
     late final SqliteDownloadRepository downloads;
     downloads = SqliteDownloadRepository(
       database,
       downloadSources,
       muxer: NativeDownloadMuxer(),
-      setBackgroundActive: Platform.isAndroid || Platform.isIOS
-          ? (active) =>
-                MobileDownloadExecution.setActive(active, downloads.pauseAll)
-          : null,
-      transfer: Platform.isIOS
-          ? const HttpDownloadTransfer(background: IosBackgroundTransfer())
-          : null,
-      publicStorage: androidDownloadStorage,
+      setBackgroundActive: (active) =>
+          MobileDownloadExecution.setActive(active, downloads.pauseAll),
+      transfer: const HttpDownloadTransfer(background: IosBackgroundTransfer()),
       requestMergedDownloadAccess: iosDownloadPhotos?.requestAccess,
       onMergedDownloadCompleted: iosDownloadPhotos?.save,
       defaultDirectory: const FileAccessService().defaultDownloadDirectory,
@@ -345,8 +329,8 @@ class AppDependencies {
             const FileAccessService().trustedDownloadDocumentsDirectory,
       ),
     );
-    MediaKitEngine createPlayerEngine() =>
-        MediaKitEngine(onDiagnostic: playbackLog?.record);
+    FvpEngine createPlayerEngine() =>
+        FvpEngine(onDiagnostic: playbackLog?.record);
     final cardPreviews = VideoCardPreviewPlayback(
       createEngine: createPlayerEngine,
     );
@@ -405,7 +389,7 @@ class AppDependencies {
         final engine = createPlayerEngine();
         return PlaybackSession(
           audioFocus: audioFocus,
-          cardPreviews: Platform.isWindows ? cardPreviews : null,
+          cardPreviews: null,
           sleepTimer: sleepTimer,
           rateMemory: playbackRateMemory,
           volumeMemory: playbackVolumeMemory,
@@ -497,16 +481,12 @@ class AppDependencies {
       cardPreviews,
       settings,
       downloads,
-      androidDownloadStorage,
       downloadSources,
       downloadAccountSubscription,
       downloadDiagnosticSubscription,
       appRecommendationCredentials ??
           SystemCredentialStore(keyPrefix: 'bilisail.app_recommendation.v1'),
     );
-    if (coreLog != null) {
-      androidDownloadStorage?.startMediaScanLogging(coreLog);
-    }
     return dependencies;
   }
 
@@ -524,9 +504,6 @@ class AppDependencies {
           PublicCommentVideoLinkRepository(api, requests),
         ),
         downloadRepositoryProvider.overrideWithValue(downloads),
-        publicDownloadStorageProvider.overrideWithValue(
-          _androidDownloadStorage,
-        ),
         downloadSourceRepositoryProvider.overrideWithValue(downloadSources),
         sessionEpochProvider.overrideWithValue(() => requests.sessionEpoch),
         castMediaRepositoryProvider.overrideWithValue(
@@ -815,8 +792,7 @@ class AppDependencies {
         originalImageRepositoryProvider.overrideWithValue(
           NetworkOriginalImageRepository(),
         ),
-        if (Platform.isIOS || Platform.isLinux)
-          commentImageSaverProvider.overrideWithValue(saveCommentImageFile),
+        commentImageSaverProvider.overrideWithValue(saveCommentImageFile),
         imageExportServiceProvider.overrideWithValue(
           const NativeImageExportService(),
         ),
@@ -844,38 +820,31 @@ class AppDependencies {
       // Flush the final history observation while its account epoch is valid.
       await playback.close();
     } finally {
-      _androidDownloadStorage?.stopMediaScanLogging();
+      requests.advanceSession();
       try {
-        // SDK-managed HWNDs must retire while the shared engine and its message
-        // loop are still alive, after their Flutter views have unmounted.
-        await playbackWindow.close();
-      } finally {
-        requests.advanceSession();
         try {
-          try {
-            await appRecommendationIdentity.close();
-          } finally {
-            await session.dispose();
-          }
+          await appRecommendationIdentity.close();
+        } finally {
+          await session.dispose();
+        }
+      } finally {
+        try {
+          sponsorTransport.close();
+          api.close();
         } finally {
           try {
-            sponsorTransport.close();
-            api.close();
+            try {
+              await playbackVolumeMemory.flush();
+            } finally {
+              await database.close();
+            }
           } finally {
             try {
-              try {
-                await playbackVolumeMemory.flush();
-              } finally {
-                await database.close();
-              }
+              await playbackLog?.close();
+              await coreLog?.close();
+              await images.close();
             } finally {
-              try {
-                await playbackLog?.close();
-                await coreLog?.close();
-                await images.close();
-              } finally {
-                await window.dispose();
-              }
+              await window.dispose();
             }
           }
         }

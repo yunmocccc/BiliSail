@@ -3,14 +3,16 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
-/// Owns a temporary Android window override, without changing system settings.
+/// Changes the real display brightness on iPad. The value is intentionally not
+/// restored when leaving the player: it is the system brightness, not an
+/// app-local dimmer.
 class WindowBrightnessService {
   static const _channel = MethodChannel('bilisail/window_brightness');
   static int _nextOwner = DateTime.now().microsecondsSinceEpoch;
   final int _owner = ++_nextOwner;
   Future<void> _writes = Future<void>.value();
 
-  bool get isNative => Platform.isAndroid;
+  bool get isNative => Platform.isIOS;
 
   Future<double> read() async {
     final value = await _channel
@@ -23,7 +25,7 @@ class WindowBrightnessService {
   }
 
   Future<void> set(double value) => _write('set', value: value);
-  Future<void> reset() => _write('reset');
+  Future<void> reset() => isNative ? Future.value() : _write('reset');
 
   Future<void> _write(String method, {double? value}) {
     final result = _writes.then(

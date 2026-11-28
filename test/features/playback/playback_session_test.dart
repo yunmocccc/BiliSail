@@ -42,46 +42,6 @@ import '../../support/video_card_fake_engine.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
-    'Android audio changes during opening and playback preserve the source',
-    () async {
-      final engine = _FakeEngine();
-      final session = PlaybackSession(
-        engine: engine,
-        repository: _FakeRepository(),
-        contentRepository: _FakeContentRepository(),
-        progress: _FakeProgress(),
-        accountScope: () => 'guest',
-      );
-      addTearDown(session.close);
-      const first = (
-        driver: AndroidAudioDriver.opensles,
-        mode: OpenSlPerformanceMode.none,
-      );
-      const second = (
-        driver: AndroidAudioDriver.auto,
-        mode: OpenSlPerformanceMode.latencyEffects,
-      );
-      session.configureSettings(AppSettings(androidAudioOutput: first));
-      final gate = engine.nextOpen = Completer<void>();
-      final opening = session.open(
-        null,
-        null,
-        target: const PgcPlaybackTarget('7'),
-      );
-      await _flush();
-      expect(engine.openOptions.single.androidAudioOutput, first);
-      session.configureSettings(AppSettings(androidAudioOutput: second));
-      expect(engine.audioOutputUpdates, isEmpty);
-      gate.complete();
-      await opening;
-      expect(engine.audioOutputUpdates, [second]);
-      session.configureSettings(AppSettings(androidAudioOutput: first));
-      await _flush();
-      expect(engine.audioOutputUpdates, [second, first]);
-      expect(engine.openOptions, hasLength(1));
-    },
-  );
-  test(
     'cache preferences apply on open and update without reopening',
     () async {
       final engine = _FakeEngine();
@@ -649,11 +609,7 @@ void main() {
           accountScope: () => 'guest',
         );
         addTearDown(session.close);
-        session.configureSettings(
-          const AppSettings.defaults().copyWith(
-            androidVideoOutput: AndroidVideoOutputPreference.directTexture,
-          ),
-        );
+        session.configureSettings(const AppSettings.defaults());
         await session.open(_detail('one'), _part('one'), target: target);
         for (final quality in [80, 125, 126, 129, 80]) {
           await session.changeQuality(quality);
@@ -666,7 +622,7 @@ void main() {
           expect(source.audio?.isHdr, isFalse);
           expect(
             engine.openOptions.last.androidVideoOutput,
-            AndroidVideoOutputMode.directTexture,
+            AndroidVideoOutputMode.renderedTexture,
           );
           expect(session.media?.quality, quality);
         }
@@ -5303,20 +5259,18 @@ void main() {
         );
         addTearDown(session.close);
         session.configureSettings(
-          AppSettings(
-            preferredVideoCodec: VideoCodecPreference.av1,
-            videoDecoding: VideoDecodingPreference.software,
-          ),
+          AppSettings(preferredVideoCodec: VideoCodecPreference.av1),
         );
         await session.open(null, null, target: target);
-        expect(content.codecs, [VideoCodecPreference.av1]);
+        // AV1 has no VideoToolbox decoder on A14; the session asks for HEVC.
+        expect(content.codecs, [VideoCodecPreference.hevc]);
         expect(
           engine.openOptions.single.maxBufferAhead,
           const Duration(seconds: 16),
         );
         expect(
           engine.openOptions.single.videoDecoding,
-          VideoDecodingMode.software,
+          VideoDecodingMode.automatic,
         );
       },
     );
@@ -5335,10 +5289,7 @@ void main() {
       );
       addTearDown(session.close);
       session.configureSettings(
-        AppSettings(
-          preferredVideoCodec: VideoCodecPreference.hevc,
-          videoDecoding: VideoDecodingPreference.software,
-        ),
+        AppSettings(preferredVideoCodec: VideoCodecPreference.hevc),
       );
       final opening = session.open(_detail('codec'), _part('codec'));
       await _flush();
@@ -5348,7 +5299,10 @@ void main() {
       );
       repository.completeResolve('codec');
       await opening;
-      expect(engine.openOptions.last.videoDecoding, VideoDecodingMode.software);
+      expect(
+        engine.openOptions.last.videoDecoding,
+        VideoDecodingMode.automatic,
+      );
       final generation = session.sourceGeneration;
       await session.pause();
       await session.seek(const Duration(seconds: 25));
@@ -5359,7 +5313,7 @@ void main() {
       repository.completeResolve('codec');
       await retry;
       expect(session.sourceGeneration, greaterThan(generation));
-      expect(repository.codecs.last, VideoCodecPreference.av1);
+      expect(repository.codecs.last, VideoCodecPreference.hevc);
       expect(
         engine.openOptions.last.videoDecoding,
         VideoDecodingMode.automatic,
@@ -8002,11 +7956,7 @@ final class _FakeProgress implements PlaybackProgressStore {
 }
 
 final class _FakeEngine
-    implements
-        PlayerEngine,
-        AudioGainControl,
-        PlaybackCacheControl,
-        AndroidAudioOutputControl {
+    implements PlayerEngine, AudioGainControl, PlaybackCacheControl {
   _FakeEngine({this.openDuration = const Duration(minutes: 2)});
   final Duration openDuration;
   final _snapshots = StreamController<PlaybackSnapshot>.broadcast(sync: true);
@@ -8026,12 +7976,6 @@ final class _FakeEngine
   int _playRevision = 0;
   final openedUris = <Uri>[];
   final openOptions = <OpenOptions>[];
-  final audioOutputUpdates = <AndroidAudioOutput>[];
-  @override
-  Future<void> setAndroidAudioOutput(AndroidAudioOutput output) async {
-    audioOutputUpdates.add(output);
-  }
-
   final cacheUpdates = <PlaybackCacheLimits>[];
   bool rejectCacheUpdate = false;
 

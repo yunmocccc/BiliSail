@@ -181,6 +181,24 @@ void main() {
     expect(settings.preferredQuality, 80);
     expect(settings.preferredLiveQuality, 250);
   });
+  test('saved AV1 live preference migrates to automatic', () {
+    expect(
+      LiveStreamPreference.fromJson({
+        'protocol': 'http_hls',
+        'format': 'ts',
+        'codec': 'av1',
+      }).isAutomatic,
+      isTrue,
+    );
+    expect(
+      LiveStreamPreference.fromJson({
+        'protocol': 'http_stream',
+        'format': 'flv',
+        'codec': 'avc',
+      }).codec,
+      'avc',
+    );
+  });
   test('danmaku font scale supports one fifth size and normalizes bounds', () {
     for (final entry in <double, double>{
       .1: .2,

@@ -39,7 +39,8 @@ final class LiveStreamPreference {
         !const ['http_hls', 'http_stream'].contains(protocol) ||
         !const ['fmp4', 'ts', 'flv'].contains(format) ||
         !RegExp(r'^[a-zA-Z0-9._-]{1,128}$').hasMatch(codec) ||
-        VideoCodecPreference.fromCodec(codec) == null) {
+        VideoCodecPreference.fromCodec(codec) == null ||
+        VideoCodecPreference.fromCodec(codec) == VideoCodecPreference.av1) {
       return automatic;
     }
     return LiveStreamPreference(

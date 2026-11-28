@@ -21,6 +21,12 @@ final class PlaybackInformation {
     this.audioCodec,
     this.videoBandwidth,
     this.audioBandwidth,
+    this.videoCdn,
+    this.audioCdn,
+    this.videoCdnOptions = const [],
+    this.audioCdnOptions = const [],
+    this.videoCdnIndex = 0,
+    this.audioCdnIndex = 0,
     this.native,
   });
 
@@ -30,6 +36,9 @@ final class PlaybackInformation {
   final String sourceType, quality;
   final String? videoCodec, audioCodec;
   final int? videoBandwidth, audioBandwidth;
+  final String? videoCdn, audioCdn;
+  final List<String> videoCdnOptions, audioCdnOptions;
+  final int videoCdnIndex, audioCdnIndex;
   final PlayerPlaybackInformation? native;
 }
 
@@ -62,6 +71,18 @@ final class PlaybackInformationController
 
   PlaybackInformation _capture(PlayerPlaybackInformation? native) {
     final media = session.sourceMatchesAccount ? session.media : null;
+    final videoUri = _videoUri(media);
+    final audioUri = _audioUri(media);
+    final videoUrls = media?.video.urls ?? const <Uri>[];
+    final audioUrls = _audioUrls(media);
+    final videoIndex = videoUrls.isEmpty
+        ? 0
+        : (session.isLive ? session.liveLine : session.videoCdnIndex)
+              .clamp(0, videoUrls.length - 1)
+              .toInt();
+    final audioIndex = audioUrls.isEmpty
+        ? 0
+        : session.audioCdnIndex.clamp(0, audioUrls.length - 1).toInt();
     return PlaybackInformation(
       sourceGeneration: session.sourceGeneration,
       snapshot: session.snapshots.value,
@@ -93,8 +114,42 @@ final class PlaybackInformationController
       audioBandwidth: session.audioOnly
           ? media?.audio?.bandwidth ?? media?.video.bandwidth
           : media?.audio?.bandwidth,
+      videoCdn: _cdnLabel(videoUri),
+      audioCdn: _cdnLabel(audioUri),
+      videoCdnOptions: _cdnLabels(videoUrls),
+      audioCdnOptions: _cdnLabels(audioUrls),
+      videoCdnIndex: videoIndex,
+      audioCdnIndex: audioIndex,
       native: native,
     );
+  }
+
+  Uri? _videoUri(PlaybackMedia? media) {
+    final urls = media?.video.urls;
+    if (urls == null || urls.isEmpty) return null;
+    if (!session.isLive) return urls.first;
+    final line = session.liveLine.clamp(0, urls.length - 1).toInt();
+    return urls[line];
+  }
+
+  Uri? _audioUri(PlaybackMedia? media) {
+    if (session.isLive) return null;
+    return media?.audio?.urls.firstOrNull ??
+        (session.audioOnly ? media?.video.urls.firstOrNull : null);
+  }
+
+  List<Uri> _audioUrls(PlaybackMedia? media) =>
+      media?.audio?.urls ??
+      (session.audioOnly ? media?.video.urls ?? const [] : const []);
+
+  static List<String> _cdnLabels(List<Uri> urls) => [
+    for (final uri in urls) _cdnLabel(uri) ?? '—',
+  ];
+
+  static String? _cdnLabel(Uri? uri) {
+    final host = uri?.host.trim();
+    if (host == null || host.isEmpty) return null;
+    return host;
   }
 
   void _sessionChanged() {

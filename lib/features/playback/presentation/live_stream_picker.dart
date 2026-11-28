@@ -45,7 +45,7 @@ class LiveStreamPicker extends ConsumerStatefulWidget {
 class _LiveStreamPickerState extends ConsumerState<LiveStreamPicker> {
   late final int _generation;
   late LiveStreamPreference _preference = widget.session.liveStreamPreference;
-  late int _quality = widget.session.requestedQuality;
+  late int _quality = _normalizeLiveQuality(widget.session.requestedQuality);
   late int _line = widget.session.liveLine;
   bool _remember = true;
   bool _saving = false;
@@ -58,6 +58,8 @@ class _LiveStreamPickerState extends ConsumerState<LiveStreamPicker> {
 
   LivePlaybackStream? get _selected =>
       LivePlaybackStream.select(widget.media.liveStreams, _preference);
+
+  static int _normalizeLiveQuality(int quality) => quality < 0 ? 0 : quality;
 
   void _selectPreference(LiveStreamPreference preference) {
     setState(() {
@@ -134,7 +136,7 @@ class _LiveStreamPickerState extends ConsumerState<LiveStreamPicker> {
       0,
       ...?selected?.qualities,
       if (selected == null) ...media.qualities,
-      _quality,
+      if (_quality > 0) _quality,
     };
     final saved = ref
         .watch(settingsControllerProvider)
@@ -203,7 +205,10 @@ class _LiveStreamPickerState extends ConsumerState<LiveStreamPicker> {
                       ],
                     ),
                     _heading('2', '直播流'),
-                    const Text('H.264 兼容性较好；HEVC / AV1 可尝试节省带宽，实际解码效果取决于设备。'),
+                    const Text(
+                      '清晰度档位与自动选择顺序保持原项目逻辑。H.264/HEVC 由 '
+                      'VideoToolbox 硬解；AV1 因 A14 没有硬件解码器而不进入候选。',
+                    ),
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
@@ -224,7 +229,7 @@ class _LiveStreamPickerState extends ConsumerState<LiveStreamPicker> {
                           ),
                       ],
                     ),
-                    _heading('3', 'CDN 线路'),
+                    _heading('3', '直播线路（主线/备线）'),
                     for (var i = 0; i < urls.length; i++)
                       ListTile(
                         contentPadding: EdgeInsets.zero,

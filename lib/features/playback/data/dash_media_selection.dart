@@ -19,9 +19,13 @@ PlaybackMedia selectDashMedia(
 }) {
   final videos =
       info.dashVideo
-          .where(
-            (track) => VideoCodecPreference.fromCodec(track.codecs) != null,
-          )
+          .where((track) {
+            final codec = VideoCodecPreference.fromCodec(track.codecs);
+            // A14's VideoToolbox path only covers H.264/HEVC. Selecting an AV1
+            // representation here would force software decoding and makes 4K
+            // rate switching the most likely memory-pressure failure.
+            return codec != null && codec != VideoCodecPreference.av1;
+          })
           .toList()
         ..sort((a, b) => b.id.compareTo(a.id));
   final audios =
@@ -52,7 +56,9 @@ PlaybackMedia selectDashMedia(
   if (videos.isEmpty || !videoOnly && audios.isEmpty && !silent) {
     throw AppFailure(
       AppFailureKind.playback,
-      videoOnly ? '未取得可用的预览视频轨道' : '未取得可用的视频和音频轨道',
+      videoOnly
+          ? '未取得可用的 H.264/HEVC 预览视频轨道'
+          : '未取得可用的 H.264/HEVC 视频和音频轨道',
     );
   }
   final selectedQuality =

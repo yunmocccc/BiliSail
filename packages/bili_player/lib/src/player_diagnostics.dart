@@ -155,7 +155,6 @@ final class NativeErrorSummary {
           'demux',
           'ao',
           'vo',
-          'media_kit',
         }.contains(normalizedPrefix)
         ? normalizedPrefix
         : 'other';

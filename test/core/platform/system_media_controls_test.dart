@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:audio_service/audio_service.dart';
 import 'package:bilisail/core/platform/audio_service_media_controls.dart';
 import 'package:bilisail/core/platform/system_media_controls.dart';
-import 'package:bilisail/core/platform/windows_media_controls.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -96,48 +95,4 @@ void main() {
       expect(commands.length, 1);
     },
   );
-
-  test('Windows serializes native updates and clear; callback carries source identity', () async {
-    const channel = MethodChannel('bilisail/test_system_media');
-    final calls = <MethodCall>[];
-    final gate = Completer<void>();
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (call) async {
-          calls.add(call);
-          if (call.method == 'update') await gate.future;
-          return null;
-        });
-    addTearDown(
-      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, null),
-    );
-    final controls = WindowsMediaControls(channel: channel);
-    final commands = <SystemMediaCommand>[];
-    controls.onCommand = (command) async => commands.add(command);
-    controls.publish(state());
-    await Future<void>.delayed(Duration.zero);
-    Future<void> send(String id) async {
-      final done = Completer<void>();
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .handlePlatformMessage(
-            channel.name,
-            const StandardMethodCodec().encodeMethodCall(
-              MethodCall('command', {'id': id, 'action': 'pause'}),
-            ),
-            (_) => done.complete(),
-          );
-      await done.future;
-    }
-
-    await send('old-source');
-    expect(commands, isEmpty);
-    await send('fixture:1');
-    expect(commands.single.action, SystemMediaAction.pause);
-    final closing = controls.close();
-    expect(calls.length, 1);
-    gate.complete();
-    await closing;
-    expect(calls.map((c) => c.method), ['update', 'clear']);
-    expect(controls.onCommand, isNull);
-  });
 }

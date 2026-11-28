@@ -1,0 +1,10 @@
+{
+  "version": "0.39.0",
+  "baseUrl": "https://github.com/wang-bin/mdk-sdk/releases/download/v0.39.0",
+  "assets": {
+    "apple": {
+      "archive": "mdk-sdk-apple.tar.xz",
+      "sha256": "1f6ec282787a9dbbcd7b4a2b8ca649c43605f35524ad8d83e8df5c2a670b855e"
+    }
+  }
+}

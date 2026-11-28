@@ -13,8 +13,8 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   for (final (protocol, format, codec) in [
     ('http_stream', 'flv', 'avc'),
+    ('http_stream', 'flv', 'hevc'),
     ('http_hls', 'fmp4', 'hevc'),
-    ('http_hls', 'ts', 'av1'),
   ]) {
     test(
       'selects and retains live combination $protocol/$format/$codec',
@@ -43,7 +43,7 @@ void main() {
         );
         expect(media.liveStream, preference);
         expect(media.video.codec, codec);
-        expect(media.liveStreams.length, 5);
+        expect(media.liveStreams.length, 4);
         expect(
           media.kind,
           format == 'flv'
@@ -91,14 +91,42 @@ void main() {
           cancellation: RequestCancellation(),
         );
         expect(media.liveStream?.protocol, 'http_hls');
-        expect(media.liveStream?.format, format == 'fmp4' ? 'fmp4' : 'ts');
-        expect(media.video.codec, format == 'fmp4' ? 'avc' : 'av1');
+        expect(media.liveStream?.format, 'fmp4');
+        expect(media.video.codec, 'avc');
       }
     },
   );
+  test('AV1 live variants never become playable', () async {
+    final requests = ApiRequests();
+    final api = BiliApiClient(transport: _Transport(), sessionProvider: requests);
+    addTearDown(api.close);
+    final repository = ApiContentPlaybackRepository(
+      PgcClient(api),
+      LiveClient(api),
+      requests,
+    );
+    final media = await repository.resolveLive(
+      const LivePlaybackTarget('8'),
+      quality: 400,
+      preference: const LiveStreamPreference(
+        protocol: 'http_hls',
+        format: 'ts',
+        codec: 'av1',
+      ),
+      cancellation: RequestCancellation(),
+    );
+    expect(
+      media.liveStreams.any(
+        (stream) => stream.preference.codec == 'av1',
+      ),
+      isFalse,
+    );
+    expect(media.liveStream?.codec, 'avc');
+    expect(media.video.codec, 'avc');
+  });
   for (final (quality, hlsFirst) in [(0, false), (400, true), (10000, false)]) {
     test(
-      'automatic live playback follows server stream and line order: qn=$quality hlsFirst=$hlsFirst',
+      'automatic live playback follows server stream order after AV1 filtering: qn=$quality hlsFirst=$hlsFirst',
       () async {
         final transport = _Transport(hlsFirst: hlsFirst);
         final requests = ApiRequests();
@@ -120,14 +148,17 @@ void main() {
         );
         expect(transport.request?.queryParameters['qn'], '$quality');
         expect(media.liveStreams.first.preference, media.liveStream);
-        expect(media.liveStream?.format, hlsFirst ? 'ts' : 'flv');
+        expect(media.liveStream?.format, hlsFirst ? 'fmp4' : 'flv');
         expect(
           media.kind,
           hlsFirst ? PlaybackMediaKind.liveHls : PlaybackMediaKind.liveFlv,
         );
-        expect(media.video.codec, hlsFirst ? 'av1' : 'hevc');
+        expect(media.video.codec, hlsFirst ? 'avc' : 'hevc');
         expect(media.quality, quality == 0 ? 250 : quality);
-        expect(media.qualities, [if (!hlsFirst) 20000, 10000, 400, 250]);
+        expect(
+          media.qualities,
+          hlsFirst ? [10000, 400, 250] : [20000, 10000, 400, 250],
+        );
         expect(media.qualityLabels[400], '1080P 蓝光');
         expect(media.video.urls.map((uri) => uri.host), [
           'primary.example',
@@ -141,6 +172,29 @@ void main() {
       },
     );
   }
+  test('live playback preserves a requested 4K source tier', () async {
+    final transport = _Transport();
+    final requests = ApiRequests();
+    final api = BiliApiClient(transport: transport, sessionProvider: requests);
+    addTearDown(api.close);
+    final repository = ApiContentPlaybackRepository(
+      PgcClient(api),
+      LiveClient(api),
+      requests,
+    );
+    final media = await repository.resolveLive(
+      const LivePlaybackTarget('8'),
+      quality: 20000,
+      preference: LiveStreamPreference.automatic,
+      cancellation: RequestCancellation(),
+    );
+    expect(transport.request?.queryParameters['qn'], '20000');
+    expect(media.quality, 20000);
+    expect(media.liveStream?.protocol, 'http_stream');
+    expect(media.liveStream?.format, 'flv');
+    expect(media.liveStream?.codec, 'hevc');
+    expect(media.qualities, contains(20000));
+  });
 }
 
 final class _Transport implements ApiTransport {

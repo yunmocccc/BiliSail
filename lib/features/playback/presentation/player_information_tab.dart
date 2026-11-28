@@ -146,10 +146,12 @@ class _PlayerInformationTabState extends State<PlayerInformationTab>
                     info.videoCodec ??
                     '—',
               ),
+              ('视频 CDN', info.videoCdn ?? '—'),
               (
                 '实际硬解',
                 switch (native?.hardwareDecoder) {
                   'no' => '软件解码',
+                  'VT' => 'VT (VideoToolbox)',
                   final decoder? => decoder,
                   null => '—',
                 },
@@ -199,6 +201,10 @@ class _PlayerInformationTabState extends State<PlayerInformationTab>
                     info.audioCodec ??
                     '—',
               ),
+              (
+                '音频 CDN',
+                info.audioCdn ?? (info.isLive ? '内嵌于视频流' : '—'),
+              ),
               ('音频码率（实时）', _bitrate(native?.audioBitrate)),
               (
                 '音频码率（标称）',
@@ -215,20 +221,7 @@ class _PlayerInformationTabState extends State<PlayerInformationTab>
               ),
               ('声道数', diagnostics?.audioChannels?.toString() ?? '—'),
               ('均衡增益', _number(native?.audioGainDb, ' dB')),
-              if (native?.requestedAudioDriver case final driver?)
-                ('请求音频输出', driver.label),
               ('音频输出', native?.audioOutput ?? '—'),
-              if (native?.requestedOpenSlMode case final mode?) ...[
-                ('OpenSL ES 请求模式', mode.label),
-                (
-                  'OpenSL ES 实际模式',
-                  native?.actualOpenSlMode?.label ??
-                      (native?.audioOutput == null ||
-                              native?.audioOutput == 'opensles'
-                          ? '—'
-                          : '不适用'),
-                ),
-              ],
               if (native case PlayerPlaybackInformation(
                 audioDecoder: final decoder?,
               ))
@@ -316,6 +309,7 @@ class _PlayerInformationTabState extends State<PlayerInformationTab>
                 key: const PageStorageKey('player-information-scroll'),
                 padding: const EdgeInsets.all(16),
                 children: [
+                  if (_hasCdnChoices(info)) _cdnControls(context, info),
                   for (final (title, rows) in sections)
                     _section(context, title, rows),
                   Text(notes, style: Theme.of(context).textTheme.bodySmall),
@@ -327,6 +321,95 @@ class _PlayerInformationTabState extends State<PlayerInformationTab>
       },
     );
   }
+
+  bool _hasCdnChoices(PlaybackInformation info) =>
+      (info.isLive && info.videoCdnOptions.length > 1) ||
+      (!info.isLive &&
+          (info.videoCdnOptions.length > 1 ||
+              info.audioCdnOptions.length > 1));
+
+  Widget _cdnControls(BuildContext context, PlaybackInformation info) {
+    final session = widget.session;
+    if (session == null) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          info.isLive ? '直播线路（临时）' : 'CDN（临时）',
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '仅影响当前播放会话，不修改默认 CDN/线路优先级。',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        if (info.videoCdnOptions.length > 1)
+          _cdnDropdown(
+            context,
+            label: info.isLive ? '直播线路' : '视频 CDN',
+            options: info.videoCdnOptions,
+            value: info.videoCdnIndex,
+            optionLabel: (index) => info.isLive
+                ? '${_liveLineLabel(index)} · ${info.videoCdnOptions[index]}'
+                : info.videoCdnOptions[index],
+            onChanged: (index) => info.isLive
+                ? unawaited(session.changeLiveLine(index))
+                : unawaited(session.changeVideoCdn(index)),
+          ),
+        if (!info.isLive && info.audioCdnOptions.length > 1)
+          _cdnDropdown(
+            context,
+            label: '音频 CDN',
+            options: info.audioCdnOptions,
+            value: info.audioCdnIndex,
+            optionLabel: (index) => info.audioCdnOptions[index],
+            onChanged: (index) => unawaited(session.changeAudioCdn(index)),
+          ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+
+  Widget _cdnDropdown(
+    BuildContext context, {
+    required String label,
+    required List<String> options,
+    required int value,
+    required String Function(int index) optionLabel,
+    required void Function(int index) onChanged,
+  }) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(
+      children: [
+        SizedBox(
+          width: 110,
+          child: Text(label, style: Theme.of(context).textTheme.bodySmall),
+        ),
+        Expanded(
+          child: DropdownButton<int>(
+            isExpanded: true,
+            value: value,
+            items: [
+              for (var index = 0; index < options.length; index++)
+                DropdownMenuItem<int>(
+                  value: index,
+                  child: Text(
+                    optionLabel(index),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: (index) {
+              if (index != null && index != value) onChanged(index);
+            },
+          ),
+        ),
+      ],
+    ),
+  );
+
+  String _liveLineLabel(int index) => index == 0 ? '主线' : '备线$index';
 
   Widget _section(
     BuildContext context,

@@ -94,9 +94,11 @@ final class ApiContentPlaybackRepository
     final streams = List<LivePlaybackStream>.unmodifiable([
       for (final stream in info.streams)
         if (stream.urls.isNotEmpty &&
-            VideoCodecPreference.fromCodec(stream.codec) != null &&
             const ['http_hls', 'http_stream'].contains(stream.protocol) &&
-            const ['ts', 'fmp4', 'flv'].contains(stream.format))
+            const ['ts', 'fmp4', 'flv'].contains(stream.format) &&
+            VideoCodecPreference.fromCodec(stream.codec) != null &&
+            VideoCodecPreference.fromCodec(stream.codec) !=
+                VideoCodecPreference.av1)
           LivePlaybackStream(
             preference: LiveStreamPreference(
               protocol: stream.protocol,

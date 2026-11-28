@@ -9,10 +9,18 @@ import '../domain/playback_repository.dart';
   required bool requestedAudioOnly,
   required bool isLive,
   required int requestedLiveLine,
+  int videoCdnIndex = 0,
+  int audioCdnIndex = 0,
 }) {
   final policy = MediaRequestPolicy(headers: resolved.headers);
   final audio = resolved.audio;
-  final audioUri = audio?.urls.firstOrNull;
+  final audioUrls = audio?.urls;
+  final selectedAudioIndex = audioUrls == null || audioUrls.isEmpty
+      ? 0
+      : audioCdnIndex.clamp(0, audioUrls.length - 1).toInt();
+  final audioUri = audioUrls == null || audioUrls.isEmpty
+      ? null
+      : audioUrls[selectedAudioIndex];
   final audioTrack = audio != null && audioUri != null
       ? MediaTrack(
           uri: audioUri,
@@ -47,8 +55,11 @@ import '../domain/playback_repository.dart';
           requestedLiveLine < resolved.video.urls.length
       ? requestedLiveLine
       : 0;
+  final videoIndex = isLive
+      ? liveLineIndex
+      : videoCdnIndex.clamp(0, resolved.video.urls.length - 1).toInt();
   final video = MediaTrack(
-    uri: resolved.video.urls[liveLineIndex],
+    uri: resolved.video.urls[videoIndex],
     requestPolicy: policy,
     codec: resolved.video.codec,
     embeddedAudioCodec: resolved.video.embeddedAudioCodec,

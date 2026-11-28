@@ -13,6 +13,8 @@ import '../../../domain/app_failure.dart';
 import '../../../core/logging/playback_diagnostic_log.dart'
     show LiveRecoveryOutcome;
 import '../../../core/platform/playback_audio_focus.dart';
+import '../../../core/platform/system_volume_service.dart';
+import '../../../core/platform/screen_wake_service.dart';
 import '../../../domain/request_cancellation.dart';
 import '../../../domain/video.dart';
 import '../../../domain/recommendation_playback_context.dart';
@@ -52,6 +54,8 @@ class PlaybackSession extends ChangeNotifier {
     this.isRoomLive,
     this.onLiveRecovery,
     this.defaultLiveQuality,
+    SystemVolumeService? systemVolume,
+    ScreenWakeService? screenWake,
     this.metadataRepository,
     this.historyRepository,
     int Function()? sessionEpoch,
@@ -68,6 +72,8 @@ class PlaybackSession extends ChangeNotifier {
        startupDiagnostics = startupDiagnostics ?? PlaybackStartupDiagnostics(),
        _rateMemory = rateMemory ?? PlaybackRateMemory(),
        _volumeMemory = volumeMemory ?? PlaybackVolumeMemory(),
+       _systemVolume = systemVolume ?? SystemVolumeService(),
+       _screenWake = screenWake ?? ScreenWakeService(),
        _listeningMode = listeningMode ?? PlaybackListeningMode(),
        _ownsSleepTimer = sleepTimer == null {
     _listeningMode.addListener(_applyListeningMode);
@@ -104,6 +110,13 @@ class PlaybackSession extends ChangeNotifier {
       monotonicNow: danmakuNow ?? () => _clock.elapsed,
     );
     _subscriptions.add(engine.snapshots.listen(_onSnapshot));
+    if (_systemVolume.isNative) {
+      unawaited(_readSystemVolume());
+      _systemVolumeTimer = Timer.periodic(
+        const Duration(seconds: 2),
+        (_) => unawaited(_readSystemVolume()),
+      );
+    }
     _subscriptions.add(
       engine.failures.listen((failure) {
         if (failure.generation != engine.currentSnapshot.generation ||
@@ -193,6 +206,14 @@ class PlaybackSession extends ChangeNotifier {
 
   final PlaybackRateMemory _rateMemory;
   final PlaybackVolumeMemory _volumeMemory;
+  final SystemVolumeService _systemVolume;
+  Timer? _systemVolumeTimer;
+  final ScreenWakeService _screenWake;
+  bool _screenWakeEnabled = false;
+  bool _systemVolumeFailed = false;
+  double _systemVolumeLevel = 100;
+  bool get _usesSystemVolume =>
+      _systemVolume.isNative && !_systemVolumeFailed;
   final PlaybackListeningMode _listeningMode;
   AppSettings _settings = const AppSettings.defaults();
   List<double> get playbackRates => _settings.playbackRates;
@@ -365,12 +386,16 @@ class PlaybackSession extends ChangeNotifier {
   double _openingVolume = 100;
   int _quality = 80;
   int _liveLine = 0;
+  int _videoCdnIndex = 0;
+  int _audioCdnIndex = 0;
   LiveStreamPreference _liveStreamPreference = LiveStreamPreference.automatic;
   LiveStreamPreference get liveStreamPreference => _liveStreamPreference;
   int get requestedQuality => _quality;
 
   /// Index in the selected live stream's server-ordered url_info list.
   int get liveLine => _liveLine;
+  int get videoCdnIndex => _videoCdnIndex;
+  int get audioCdnIndex => _audioCdnIndex;
   String? _subtitlePreference;
   PlaybackVoice _voice = const PlaybackVoice.original();
   List<PlaybackVoice> _voices = const [];
@@ -1031,6 +1056,8 @@ class PlaybackSession extends ChangeNotifier {
     AudioQualityPreference? audioQuality,
     int? liveLine,
     LiveStreamPreference? liveStream,
+    int? videoCdnIndex,
+    int? audioCdnIndex,
     bool allowColorFallback = true,
     Duration? startupBudget,
     PlaybackMedia? retryMedia,
@@ -1062,13 +1089,18 @@ class PlaybackSession extends ChangeNotifier {
     sleepTimer.checkDeadline();
     // Capture source settings together; a preference change during resolution
     // applies to the next open rather than half of this source generation.
-    final preferredCodec = allowColorFallback
-        ? _settings.preferredVideoCodec
-        : VideoCodecPreference.h264;
-    final videoDecoding = switch (_settings.videoDecoding) {
-      VideoDecodingPreference.automatic => VideoDecodingMode.automatic,
-      VideoDecodingPreference.software => VideoDecodingMode.software,
-    };
+    // VideoToolbox decodes H.264/HEVC on this device. AV1 has no hardware
+    // decoder on A14 and would fall back to software, so an older profile that
+    // still requests it resolves to HEVC instead of stalling. Dolby Vision is
+    // presented through the same SDR texture path here; prefer its HEVC base
+    // representation rather than asking the compositor for an HDR surface.
+    final preferredCodec = !allowColorFallback
+        ? VideoCodecPreference.h264
+        : switch (_settings.preferredVideoCodec) {
+            VideoCodecPreference.av1 => VideoCodecPreference.hevc,
+            VideoCodecPreference.dolbyVision => VideoCodecPreference.hevc,
+            final codec => codec,
+          };
     _sponsorCancellation?.cancel();
     sponsorSegments = const [];
     sponsorLoading = false;
@@ -1112,6 +1144,12 @@ class PlaybackSession extends ChangeNotifier {
                   ? _liveStreamPreference
                   : _settings.liveStreamPreference)
         : LiveStreamPreference.automatic;
+    final requestedVideoCdnIndex = isLive
+        ? 0
+        : videoCdnIndex ?? (samePart ? _videoCdnIndex : 0);
+    final requestedAudioCdnIndex = isLive
+        ? 0
+        : audioCdnIndex ?? (samePart ? _audioCdnIndex : 0);
     _voice = target == null
         ? voice ?? (samePart ? _voice : const PlaybackVoice.original())
         : const PlaybackVoice.original();
@@ -1142,6 +1180,8 @@ class PlaybackSession extends ChangeNotifier {
     _quality = quality;
     _liveLine = requestedLiveLine;
     _liveStreamPreference = requestedLiveStream;
+    _videoCdnIndex = requestedVideoCdnIndex;
+    _audioCdnIndex = requestedAudioCdnIndex;
     final nextRecommendation =
         recommendation ??
         (detail?.summary.id == video?.summary.id ? _recommendation : null);
@@ -1319,13 +1359,25 @@ class PlaybackSession extends ChangeNotifier {
                     : Duration.zero);
       if (!isCurrent()) return;
       _openingPosition = resume;
+      final selectedVideoCdnIndex = isLive || resolved.video.urls.isEmpty
+          ? 0
+          : requestedVideoCdnIndex
+                .clamp(0, resolved.video.urls.length - 1)
+                .toInt();
+      final audioUrls = resolved.audio?.urls;
+      final selectedAudioCdnIndex = audioUrls == null || audioUrls.isEmpty
+          ? 0
+          : requestedAudioCdnIndex.clamp(0, audioUrls.length - 1).toInt();
       final (:source, :liveLineIndex) = selectPlaybackSource(
         resolved,
         requestedAudioOnly: requestedAudioOnly,
         isLive: isLive,
         requestedLiveLine: requestedLiveLine,
+        videoCdnIndex: selectedVideoCdnIndex,
+        audioCdnIndex: selectedAudioCdnIndex,
       );
-      late final AndroidAudioOutput openedAudioOutput;
+      _videoCdnIndex = selectedVideoCdnIndex;
+      _audioCdnIndex = selectedAudioCdnIndex;
       late final PlaybackCacheLimits openedCacheLimits;
       Future<void> openSource() async {
         if (!isCurrent()) return;
@@ -1339,7 +1391,6 @@ class PlaybackSession extends ChangeNotifier {
           if (!isCurrent()) return;
         }
         if (isLive) _openingLiveGeneration = generation;
-        openedAudioOutput = _settings.androidAudioOutput;
         openedCacheLimits = _settings.playbackCacheLimits(live: isLive);
         await engine.open(
           source,
@@ -1351,17 +1402,9 @@ class PlaybackSession extends ChangeNotifier {
                 _desiredPlaying &&
                 !sleepTimer.elapsed,
             rate: isLive ? 1 : oldRate,
-            volume: _tabMuted ? 0 : oldVolume,
+            volume: _usesSystemVolume ? 100 : (_tabMuted ? 0 : oldVolume),
             audioGainDb: _audioGainFor(resolved),
-            videoDecoding: videoDecoding,
-            androidVideoOutput: switch (_settings.androidVideoOutput) {
-              AndroidVideoOutputPreference.renderedTexture =>
-                AndroidVideoOutputMode.renderedTexture,
-              AndroidVideoOutputPreference.directTexture =>
-                AndroidVideoOutputMode.directTexture,
-            },
             openTimeout: openBudget,
-            androidAudioOutput: openedAudioOutput,
             cacheLimits: openedCacheLimits,
             retainPresentation: retryMedia != null,
           ),
@@ -1408,10 +1451,6 @@ class PlaybackSession extends ChangeNotifier {
       _mediaGeneration = generation;
       _resolving = false;
       final cacheLimits = _settings.playbackCacheLimits(live: isLive);
-      if (openedAudioOutput != _settings.androidAudioOutput) {
-        await _applyAndroidAudioOutput(_settings.androidAudioOutput);
-        if (!isCurrent()) return;
-      }
       if (cacheLimits != openedCacheLimits) {
         await _applyCacheLimits(cacheLimits);
         if (!isCurrent()) return;
@@ -1551,7 +1590,10 @@ class PlaybackSession extends ChangeNotifier {
     final enteredEnded =
         value.phase == PlaybackPhase.ended &&
         snapshots.value.phase != PlaybackPhase.ended;
-    snapshots.value = value;
+    snapshots.value = _usesSystemVolume
+        ? value.copyWith(volume: _systemVolumeLevel)
+        : value;
+    _syncScreenWake(value);
     if (previous.duration != value.duration && value.duration > Duration.zero) {
       unawaited(ensureHighEnergy());
     }
@@ -1598,6 +1640,30 @@ class PlaybackSession extends ChangeNotifier {
       }
       if (enteredEnded) unawaited(_saveProgress(report: false));
     }
+  }
+
+  void _syncScreenWake(PlaybackSnapshot snapshot) {
+    final enabled =
+        !_audioOnly &&
+        snapshot.desiredPlaying &&
+        switch (snapshot.phase) {
+          PlaybackPhase.opening ||
+          PlaybackPhase.ready ||
+          PlaybackPhase.playing ||
+          PlaybackPhase.buffering => true,
+          PlaybackPhase.idle ||
+          PlaybackPhase.paused ||
+          PlaybackPhase.ended ||
+          PlaybackPhase.failed ||
+          PlaybackPhase.disposed => false,
+        };
+    if (enabled == _screenWakeEnabled) return;
+    _screenWakeEnabled = enabled;
+    unawaited(
+      _screenWake.setEnabled(enabled).catchError((Object _) {
+        // Screen wake is best-effort and must never fail playback.
+      }),
+    );
   }
 
   Future<void> _saveProgress({bool report = true}) async {
@@ -1916,10 +1982,6 @@ class PlaybackSession extends ChangeNotifier {
       if (!_resolving &&
           cacheLimits != previous.playbackCacheLimits(live: isLive)) {
         unawaited(_applyCacheLimits(cacheLimits));
-      }
-      if (!_resolving &&
-          previous.androidAudioOutput != _settings.androidAudioOutput) {
-        unawaited(_applyAndroidAudioOutput(_settings.androidAudioOutput));
       }
       if (previous.audioNormalization != _settings.audioNormalization) {
         unawaited(_applyAudioGain());
@@ -2587,6 +2649,9 @@ class PlaybackSession extends ChangeNotifier {
       return;
     }
     _desiredPlaying = !_desiredPlaying;
+    _syncScreenWake(
+      snapshots.value.copyWith(desiredPlaying: _desiredPlaying),
+    );
     if (!_desiredPlaying) _cancelRecovery();
     if (_resolving) {
       _notify();
@@ -2616,6 +2681,7 @@ class PlaybackSession extends ChangeNotifier {
       return;
     }
     _desiredPlaying = true;
+    _syncScreenWake(snapshots.value.copyWith(desiredPlaying: true));
     if (_resolving) {
       _notify();
       if (_openingLiveGeneration == _generation) await _command(_syncPlayback);
@@ -2634,6 +2700,7 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> _pause() async {
     _automaticRepeat = null;
     _desiredPlaying = false;
+    _syncScreenWake(snapshots.value.copyWith(desiredPlaying: false));
     _cancelRecovery();
     _notify();
     await _command(() => _syncPlayback(forcePause: true));
@@ -2649,6 +2716,7 @@ class PlaybackSession extends ChangeNotifier {
     _playbackAllowed = allowed;
     if (!allowed) {
       _interruptedGeneration = null;
+      _syncScreenWake(snapshots.value.copyWith(desiredPlaying: false));
       _cancelRecovery();
       _notify();
     }
@@ -2819,24 +2887,6 @@ class PlaybackSession extends ChangeNotifier {
     );
   }
 
-  Future<void> _applyAndroidAudioOutput(AndroidAudioOutput output) async {
-    if (engine case final AndroidAudioOutputControl control
-        when !_closing && !_disposed) {
-      final generation = _generation;
-      try {
-        await control.setAndroidAudioOutput(output);
-      } on PlayerFailure catch (failure) {
-        if (generation == _generation &&
-            !_disposed &&
-            !_closing &&
-            output == _settings.androidAudioOutput) {
-          auxiliaryMessage = failure.message;
-          _notify();
-        }
-      }
-    }
-  }
-
   Future<void> _applyCacheLimits(PlaybackCacheLimits limits) async {
     if (engine case final PlaybackCacheControl control
         when !_closing && !_disposed) {
@@ -2949,6 +2999,22 @@ class PlaybackSession extends ChangeNotifier {
   double _volumeBeforeMute = 100;
   bool _tabMuted = false;
 
+  Future<void> _readSystemVolume() async {
+    if (_volumeTarget != null) return;
+    try {
+      final value = await _systemVolume.read();
+      if (_disposed || _closing || !_usesSystemVolume) return;
+      _systemVolumeLevel = (value.clamp(0.0, 1.0) * 100).toDouble();
+      snapshots.value = snapshots.value.copyWith(
+        volume: _systemVolumeLevel,
+      );
+    } catch (_) {
+      _systemVolumeFailed = _systemVolume.isNative;
+      _systemVolumeTimer?.cancel();
+      _systemVolumeTimer = null;
+    }
+  }
+
   Future<void> setVolume(double volume) {
     if (volume == 0 && commandVolume > 0) _volumeBeforeMute = commandVolume;
     return _applyVolume(volume, remember: true);
@@ -2981,7 +3047,21 @@ class PlaybackSession extends ChangeNotifier {
         final wasTabMuted = _tabMuted;
         _tabMuted = tabMuted;
         try {
-          await engine.setVolume(volume);
+          if (_usesSystemVolume) {
+            try {
+              await _systemVolume.set(volume / 100);
+              if (_disposed || _closing || generation != _generation) return;
+              _systemVolumeLevel = volume;
+              snapshots.value = snapshots.value.copyWith(volume: volume);
+            } catch (_) {
+              // Never leave the user without working volume if the iOS bridge
+              // is unavailable; fall back to the player-level volume.
+              _systemVolumeFailed = _systemVolume.isNative;
+              await engine.setVolume(volume);
+            }
+          } else {
+            await engine.setVolume(volume);
+          }
           if (_disposed || _closing || generation != _generation) return;
           if (memoryRevision != null) {
             _volumeMemory.remember(volume, revision: memoryRevision);
@@ -3092,6 +3172,72 @@ class PlaybackSession extends ChangeNotifier {
           (media == null ? _openingRate : snapshots.value.rate),
       volume: media == null ? _openingVolume : snapshots.value.volume,
       desiredPlaying: _desiredPlaying,
+    );
+  }
+
+  /// Temporarily overrides the current VOD video CDN without changing the
+  /// resolver's saved/default priority. A new source starts at index 0 again.
+  Future<void> changeVideoCdn(int index) async {
+    final current = media;
+    if (_disposed ||
+        _closing ||
+        _resolving ||
+        isLive ||
+        audioOnly ||
+        current == null ||
+        current.video.urls.length < 2 ||
+        index < 0 ||
+        index >= current.video.urls.length ||
+        index == _videoCdnIndex) {
+      return;
+    }
+    await _open(
+      detail,
+      part,
+      quality: _quality,
+      force: true,
+      position: snapshots.value.position,
+      rate: _temporaryRateOriginal ?? snapshots.value.rate,
+      volume: snapshots.value.volume,
+      target: contentTarget,
+      title: contentTitle,
+      desiredPlaying: _desiredPlaying,
+      retryMedia: current,
+      videoCdnIndex: index,
+      audioCdnIndex: _audioCdnIndex,
+    );
+  }
+
+  /// Temporarily overrides the current VOD audio CDN. It is intentionally not
+  /// persisted and does not alter the audio track's default CDN order.
+  Future<void> changeAudioCdn(int index) async {
+    final current = media;
+    final urls = current?.audio?.urls;
+    if (_disposed ||
+        _closing ||
+        _resolving ||
+        isLive ||
+        urls == null ||
+        urls.length < 2 ||
+        index < 0 ||
+        index >= urls.length ||
+        index == _audioCdnIndex) {
+      return;
+    }
+    await _open(
+      detail,
+      part,
+      quality: _quality,
+      force: true,
+      position: snapshots.value.position,
+      rate: _temporaryRateOriginal ?? snapshots.value.rate,
+      volume: snapshots.value.volume,
+      target: contentTarget,
+      title: contentTitle,
+      desiredPlaying: _desiredPlaying,
+      retryMedia: current,
+      videoCdnIndex: _videoCdnIndex,
+      audioCdnIndex: index,
     );
   }
 
@@ -3213,6 +3359,9 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> stop({bool clearCheckpoints = true}) async {
     if (_ownsSleepTimer) sleepTimer.cancel();
     _cancelRecovery();
+    _syncScreenWake(
+      const PlaybackSnapshot(phase: PlaybackPhase.idle, generation: 0),
+    );
     _audioOnly = false;
     _audioQuality = null;
     _nextSourceIntent = null;
@@ -3222,6 +3371,8 @@ class PlaybackSession extends ChangeNotifier {
     }
     _activeOwner = null;
     _openingPosition = null;
+    _videoCdnIndex = 0;
+    _audioCdnIndex = 0;
     _temporaryRateOriginal = null;
     _temporaryRateGeneration = null;
     _temporaryRateRevision++;
@@ -3272,6 +3423,11 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> close() async {
     if (_disposed || _closing) return;
     _closing = true;
+    _systemVolumeTimer?.cancel();
+    _systemVolumeTimer = null;
+    _syncScreenWake(
+      const PlaybackSnapshot(phase: PlaybackPhase.idle, generation: 0),
+    );
     _listeningMode.removeListener(_applyListeningMode);
     Object? firstError;
     StackTrace? firstStack;

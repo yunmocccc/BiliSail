@@ -30,8 +30,8 @@ final class _Engine extends CardFakeEngine implements PlayerInformationSource {
     }
     return PlayerPlaybackInformation(
       generation: currentSnapshot.generation,
-      backend: 'media_kit / libmpv',
-      hardwareDecoder: 'd3d11va',
+      backend: 'fvp / MDK',
+      hardwareDecoder: 'VT',
       frameDrops: samples,
       avSyncSeconds: -.025,
       cacheSpeed: 1048576,
@@ -114,17 +114,13 @@ void main() {
       final engine = _Engine()
         ..information = const PlayerPlaybackInformation(
           generation: 1,
-          backend: 'media_kit / mpv',
+          backend: 'fvp / MDK',
           videoCodec: 'h264',
           audioCodec: 'aac',
-          hardwareDecoder: 'd3d11va',
+          hardwareDecoder: 'VT',
           sourceFps: 24,
           videoNominalBitrate: 2000000,
           audioNominalBitrate: 128000,
-          audioOutput: 'opensles',
-          requestedAudioDriver: AndroidAudioDriver.auto,
-          requestedOpenSlMode: OpenSlPerformanceMode.latency,
-          actualOpenSlMode: OpenSlPerformanceMode.none,
           cacheSeconds: 2.5,
           diagnostics: PlayerDiagnostics(
             generation: 1,
@@ -161,16 +157,15 @@ void main() {
       await _show(tester, session: session);
       await tester.tap(find.text('复制全部信息'));
       await tester.pump();
-      expect(copied, contains('播放后端：media_kit / mpv'));
+      expect(copied, contains('播放后端：fvp / MDK'));
       expect(copied, contains('源帧率：24.00 fps'));
       expect(copied, contains('解码尺寸：320 × 180'));
       expect(copied, contains('采样率：48000 Hz'));
       expect(copied, contains('声道数：2'));
       expect(copied, contains('视频码率（标称）：2.00 Mbps'));
       expect(copied, contains('音频码率（标称）：128.00 kbps'));
-      expect(copied, contains('请求音频输出：Auto'));
-      expect(copied, contains('OpenSL ES 请求模式：LATENCY'));
-      expect(copied, contains('OpenSL ES 实际模式：NONE'));
+      expect(copied, contains('视频 CDN：example.com'));
+      expect(copied, contains('音频 CDN：example.com'));
       expect(copied, contains('原生缓存时长：2.50 s'));
       expect(copied, contains('音画差（A−V）：—'));
       expect(copied, contains('输出丢帧（累计）：—'));
@@ -202,18 +197,20 @@ void main() {
       expect(copies, hasLength(1));
       final first = copies.single;
       expect(first, startsWith('实时播放信息\n'));
-      expect(first, contains('播放状态\n播放后端：media_kit / libmpv'));
+      expect(first, contains('播放状态\n播放后端：fvp / MDK'));
       expect(first, contains('播放位置：00:00:10'));
       expect(first, contains('视频与输出\n视频编码：avc1'));
-      expect(first, contains('实际硬解：d3d11va'));
+      expect(first, contains('视频 CDN：example.com'));
+      expect(first, contains('实际硬解：VT (VideoToolbox)'));
       expect(first, contains('视频码率（实时）：12.00 Mbps'));
       expect(first, contains('音频\n音频编码：mp4a'));
+      expect(first, contains('音频 CDN：example.com'));
       expect(first, contains('缓存与同步\n缓冲至：00:00:30'));
       expect(first, contains('音画差（A−V）：-25.00 ms'));
       expect(first, contains('解码丢帧（累计）：—'));
       expect(
         first.split('\n').where((line) => line.contains('：')),
-        hasLength(46),
+        hasLength(48),
       );
       expect(first, endsWith('丢帧计数随媒体源重建而重置。'));
       expect(find.text('播放信息已复制'), findsOneWidget);
@@ -278,7 +275,7 @@ void main() {
       await tester.ensureVisible(find.text('实时播放信息'));
       await tester.tap(find.text('实时播放信息'));
       await tester.pumpAndSettle();
-      expect(find.text('media_kit / libmpv'), findsOneWidget);
+      expect(find.text('fvp / MDK'), findsOneWidget);
       expect(find.text('00:00:10'), findsOneWidget);
       expect(find.text('1.50×'), findsOneWidget);
       final first = engine.samples;
@@ -386,7 +383,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(engine.samples, 2);
     expect(controller.value?.native?.generation, 2);
-    expect(controller.value?.native?.backend, 'media_kit / libmpv');
+    expect(controller.value?.native?.backend, 'fvp / MDK');
     controller.stop();
   });
 

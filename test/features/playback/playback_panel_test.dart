@@ -8297,14 +8297,15 @@ void main() {
         });
       }
       final hevc = find.widgetWithText(ChoiceChip, 'HLS · fMP4 · HEVC');
-      expect(find.text('av1-0.example'), findsOneWidget);
+      expect(find.widgetWithText(ChoiceChip, 'HLS · TS · AV1'), findsNothing);
+      expect(find.text('avc-0.example'), findsOneWidget);
       await tester.ensureVisible(hevc);
       await tester.tap(hevc);
       await tester.pumpAndSettle();
       expect(find.text('hevc-0.example'), findsOneWidget);
       await tester.tap(find.text('恢复自动'));
       await tester.pumpAndSettle();
-      expect(find.text('av1-0.example'), findsOneWidget);
+      expect(find.text('avc-0.example'), findsOneWidget);
       await tester.ensureVisible(hevc);
       await tester.tap(hevc);
       expect(engine.opens, 1);
@@ -12298,11 +12299,6 @@ final class _FakeContentPlaybackRepository
 final class _LiveMenuRepository
     implements ContentPlaybackRepository, LiveStreamPlaybackRepository {
   LiveStreamPreference preference = LiveStreamPreference.automatic;
-  static const av1 = LiveStreamPreference(
-    protocol: 'http_hls',
-    format: 'ts',
-    codec: 'av1',
-  );
   static const avc = LiveStreamPreference(
     protocol: 'http_hls',
     format: 'fmp4',
@@ -12335,9 +12331,9 @@ final class _LiveMenuRepository
     VideoCodecPreference preferredCodec = VideoCodecPreference.h264,
     required RequestCancellation cancellation,
   }) async => PlaybackMedia(
-    liveStream: preference.isAutomatic ? av1 : preference,
+    liveStream: preference.isAutomatic ? avc : preference,
     liveStreams: [
-      for (final key in [av1, avc, hevc])
+      for (final key in [avc, hevc])
         LivePlaybackStream(
           preference: key,
           urls: _lines(key),
@@ -12346,8 +12342,8 @@ final class _LiveMenuRepository
         ),
     ],
     video: PlaybackTrack(
-      urls: _lines(preference.isAutomatic ? av1 : preference),
-      codec: preference.isAutomatic ? av1.codec : preference.codec,
+      urls: _lines(preference.isAutomatic ? avc : preference),
+      codec: preference.isAutomatic ? avc.codec : preference.codec,
       bandwidth: 0,
     ),
     audio: null,

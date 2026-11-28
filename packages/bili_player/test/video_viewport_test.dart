@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:bili_player/bili_player.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -112,69 +110,4 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Windows viewport shrinks after 300 ms but grows immediately', (
-    tester,
-  ) async {
-    if (!Platform.isWindows) return;
-    final engine = MediaKitEngine();
-    final inline = Object();
-    engine.videoOutput.attach(inline);
-    engine.videoOutput.updateViewport(
-      inline,
-      logicalWidth: 640,
-      logicalHeight: 360,
-      devicePixelRatio: 2,
-    );
-    expect(engine.debugRequestedVideoViewport, (width: 1280, height: 768));
-    engine.videoOutput.updateViewport(
-      inline,
-      logicalWidth: 320,
-      logicalHeight: 180,
-      devicePixelRatio: 2,
-    );
-    expect(engine.debugRequestedVideoViewport, (width: 1280, height: 768));
-    await tester.pump(const Duration(milliseconds: 299));
-    expect(engine.debugRequestedVideoViewport, (width: 1280, height: 768));
-    await tester.pump(const Duration(milliseconds: 1));
-    expect(engine.debugRequestedVideoViewport, (width: 640, height: 384));
-
-    engine.videoOutput.updateViewport(
-      inline,
-      logicalWidth: 960,
-      logicalHeight: 540,
-      devicePixelRatio: 2,
-    );
-    expect(engine.debugRequestedVideoViewport, (width: 1920, height: 1088));
-    final fullscreen = Object();
-    engine.videoOutput.attach(fullscreen);
-    expect(engine.debugRequestedVideoViewport, (width: null, height: null));
-    engine.videoOutput.updateViewport(
-      inline,
-      logicalWidth: 100,
-      logicalHeight: 100,
-      devicePixelRatio: 1,
-    );
-    expect(engine.debugRequestedVideoViewport, (width: null, height: null));
-    engine.videoOutput.updateViewport(
-      fullscreen,
-      logicalWidth: 800,
-      logicalHeight: 450,
-      devicePixelRatio: 1,
-    );
-    expect(engine.debugRequestedVideoViewport, (width: 832, height: 512));
-    engine.videoOutput.updateViewport(
-      fullscreen,
-      logicalWidth: 320,
-      logicalHeight: 180,
-      devicePixelRatio: 1,
-    );
-    engine.videoOutput.detach(fullscreen);
-    final replacement = Object();
-    engine.videoOutput.attach(replacement);
-    await tester.pump(const Duration(milliseconds: 301));
-    expect(engine.debugRequestedVideoViewport, (width: null, height: null));
-    final disposal = engine.dispose();
-    await tester.pump();
-    await disposal;
-  });
 }

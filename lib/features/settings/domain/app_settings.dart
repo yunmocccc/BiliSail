@@ -1,5 +1,3 @@
-import 'package:bili_player/android_audio_output.dart';
-export 'package:bili_player/android_audio_output.dart';
 import 'package:bili_player/playback_cache_limits.dart';
 
 import '../../../domain/playback_rates.dart';
@@ -158,12 +156,11 @@ final class AppSettings {
     this.preferredLiveQuality = networkLiveQuality,
     this.liveStreamPreference = LiveStreamPreference.automatic,
     this.preferredAudioQuality = AudioQualityPreference.aac192,
-    this.preferredVideoCodec = VideoCodecPreference.h264,
+    this.preferredVideoCodec = VideoCodecPreference.hevc,
     this.mediaCdn = MediaCdnPreference.automatic,
     this.videoDecoding = VideoDecodingPreference.automatic,
     this.playbackBackend = PlaybackBackendPreference.mediaKit,
     this.androidVideoOutput = AndroidVideoOutputPreference.renderedTexture,
-    this.androidAudioOutput = defaultAndroidAudioOutput,
     this.playbackCache = defaultPlaybackCache,
     this.defaultPlaybackRate = 1.0,
     List<double> playbackRates = PlaybackRates.values,
@@ -262,12 +259,11 @@ final class AppSettings {
        preferredLiveQuality = networkLiveQuality,
        liveStreamPreference = LiveStreamPreference.automatic,
        preferredAudioQuality = AudioQualityPreference.aac192,
-       preferredVideoCodec = VideoCodecPreference.h264,
+       preferredVideoCodec = VideoCodecPreference.hevc,
        mediaCdn = MediaCdnPreference.automatic,
        videoDecoding = VideoDecodingPreference.automatic,
        playbackBackend = PlaybackBackendPreference.mediaKit,
        androidVideoOutput = AndroidVideoOutputPreference.renderedTexture,
-       androidAudioOutput = defaultAndroidAudioOutput,
        playbackCache = defaultPlaybackCache,
        defaultPlaybackRate = 1.0,
        playbackRates = PlaybackRates.values,
@@ -365,7 +361,6 @@ final class AppSettings {
   final PlaybackBackendPreference playbackBackend;
 
   final AndroidVideoOutputPreference androidVideoOutput;
-  final AndroidAudioOutput androidAudioOutput;
   final PlaybackCacheSettings playbackCache;
 
   PlaybackCacheLimits playbackCacheLimits({required bool live}) => live
@@ -480,7 +475,6 @@ final class AppSettings {
     VideoDecodingPreference? videoDecoding,
     PlaybackBackendPreference? playbackBackend,
     AndroidVideoOutputPreference? androidVideoOutput,
-    AndroidAudioOutput? androidAudioOutput,
     PlaybackCacheSettings? playbackCache,
     double? defaultPlaybackRate,
     List<double>? playbackRates,
@@ -596,7 +590,6 @@ final class AppSettings {
     videoDecoding: videoDecoding ?? this.videoDecoding,
     playbackBackend: playbackBackend ?? this.playbackBackend,
     androidVideoOutput: androidVideoOutput ?? this.androidVideoOutput,
-    androidAudioOutput: androidAudioOutput ?? this.androidAudioOutput,
     playbackCache: playbackCache ?? this.playbackCache,
     defaultPlaybackRate: defaultPlaybackRate ?? this.defaultPlaybackRate,
     playbackRates: playbackRates ?? this.playbackRates,

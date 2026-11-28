@@ -42,7 +42,7 @@ final class PlaybackDiagnosticLog {
     }
   }
 
-  void record(PlayerDiagnosticEvent event, {String backend = 'media_kit'}) =>
+  void record(PlayerDiagnosticEvent event, {String backend = 'fvp'}) =>
       _writer.record({
         ...event.toJson(),
         'backend': backend,

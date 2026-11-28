@@ -11,7 +11,6 @@ import '../../../shared/ui/state_view.dart';
 import '../../../shared/ui/retained_tab_view.dart';
 import '../../../shared/ui/system_font_picker.dart';
 import '../../../shared/ui/danmaku_settings_controls.dart';
-import '../../../shared/ui/android_audio_output_settings.dart';
 import '../../../shared/ui/player_controls_mode_setting.dart';
 import '../../../shared/ui/app_notice.dart';
 import '../../../shared/ui/app_dialog.dart';
@@ -741,30 +740,6 @@ final class _SettingsCategoryPageState
                             controller.setVideoCardHoverPlayback,
                             '鼠标停留在视频卡或直播卡上时静音播放预览，关闭可减少资源和流量占用',
                           ),
-                          if (defaultTargetPlatform == TargetPlatform.android)
-                            AndroidAudioOutputSettings(
-                              value: s.androidAudioOutput,
-                              onDriver: (driver) => _save(
-                                () => controller.update(
-                                  (c) => c.copyWith(
-                                    androidAudioOutput: (
-                                      driver: driver,
-                                      mode: c.androidAudioOutput.mode,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              onMode: (mode) => _save(
-                                () => controller.update(
-                                  (c) => c.copyWith(
-                                    androidAudioOutput: (
-                                      driver: c.androidAudioOutput.driver,
-                                      mode: mode,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
                           PlaybackCacheSettingsTile(
                             value: s.playbackCache,
                             save: (value) => _save(
@@ -917,52 +892,34 @@ final class _SettingsCategoryPageState
                         ]),
                       if (widget.category == SettingsCategory.playback)
                         _section('视频编解码', [
-                          _choices('视频解码方式', s.videoDecoding, const {
-                            VideoDecodingPreference.software: '软件解码',
-                            VideoDecodingPreference.automatic: '硬件解码（优先）',
-                          }, controller.setVideoDecoding),
-                          Text(
-                            s.videoDecoding == VideoDecodingPreference.automatic
-                                ? '优先使用硬件解码，不支持当前编码时回退软件解码。'
-                                : '使用 media_kit 进行软件解码，可能增加 CPU 占用和耗电。',
-                            style: const TextStyle(fontSize: 12),
+                          const ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text('解码器'),
+                            subtitle: Text('MDK · VideoToolbox 硬件解码'),
                           ),
-                          if (defaultTargetPlatform ==
-                              TargetPlatform.android) ...[
-                            _choices(
-                              'Android 视频输出',
-                              s.androidVideoOutput,
-                              const {
-                                AndroidVideoOutputPreference.renderedTexture:
-                                    '兼容渲染（默认）',
-                                AndroidVideoOutputPreference.directTexture:
-                                    '解码直出纹理（实验）',
-                              },
-                              controller.setAndroidVideoOutput,
-                              enabled:
-                                  s.videoDecoding ==
-                                  VideoDecodingPreference.automatic,
-                            ),
-                            Text(
-                              s.videoDecoding ==
-                                      VideoDecodingPreference.software
-                                  ? '软件解码使用兼容渲染；切回硬件解码后恢复已保存的输出偏好。'
-                                  : '保留弹幕、字幕和控件。解码直出需要设备硬解支持；HDR／杜比视界自动使用兼容渲染，其他画面异常时也可切回。',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                          ],
                           const Text(
-                            '解码设置适用于视频、影视、直播、课程、离线播放和悬停预览，下次打开或重新加载播放源时生效。',
+                            '此版本固定使用 A14 的 VideoToolbox 硬件解码，不提供软件解码回退。'
+                            '视频、影视、直播、课程和离线播放共用同一解码后端，'
+                            '4K 画面只在纹理交接阶段缩放到本机屏幕像素，解码仍保持源分辨率。',
                             style: TextStyle(fontSize: 12),
                           ),
-                          _choices('优先视频编码', s.preferredVideoCodec, const {
-                            VideoCodecPreference.h264: 'H.264 / AVC（默认）',
-                            VideoCodecPreference.hevc: 'H.265 / HEVC',
-                            VideoCodecPreference.av1: 'AV1',
-                            VideoCodecPreference.dolbyVision: '杜比视界 / dvh1',
-                          }, controller.setPreferredVideoCodec),
+                          _choices(
+                            '优先视频编码',
+                            s.preferredVideoCodec == VideoCodecPreference.av1
+                                ? VideoCodecPreference.hevc
+                                : s.preferredVideoCodec,
+                            const {
+                              VideoCodecPreference.hevc: 'H.265 / HEVC（推荐）',
+                              VideoCodecPreference.h264: 'H.264 / AVC（兼容）',
+                              VideoCodecPreference.dolbyVision:
+                                  '杜比视界（按 HEVC 兼容播放）',
+                            },
+                            controller.setPreferredVideoCodec,
+                          ),
                           const Text(
-                            '用于视频和影视：先选择可用清晰度，再选择编码。直播在播放页独立选择协议、格式与编码；杜比实际显示效果取决于设备和输出。',
+                            'HEVC 在相同画质下码率更低，是 4K 点播的首选；'
+                            'H.264 兼容性最好。A14 没有 AV1 硬件解码，旧配置会自动按 HEVC 打开；'
+                            '杜比视界使用 HEVC 兼容层播放。直播在播放页独立选择协议、格式与编码。',
                             style: TextStyle(fontSize: 12),
                           ),
                           _choices('优先音质', s.preferredAudioQuality, {

@@ -1,0 +1,249 @@
+name: Build iPad app
+
+on:
+  workflow_dispatch:
+    inputs:
+      sign_ipa:
+        description: Build a signed IPA instead of only an unsigned IPA
+        type: boolean
+        default: false
+      flutter_revision:
+        description: Optional Flutter main revision override
+        type: string
+        default: ''
+      mdk_base_url:
+        description: Base URL containing mdk-sdk-apple.tar.xz
+        type: string
+        default: 'https://ghfast.top/https://github.com/wang-bin/mdk-sdk/releases/download/v0.39.0'
+      xcode_version:
+        description: Preferred Xcode version in /Applications (fallback is automatic)
+        type: string
+        default: '26.2'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipad-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build iPad IPA
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        shell: bash
+        env:
+          PREFERRED_XCODE: ${{ inputs.xcode_version }}
+        run: |
+          set -euo pipefail
+          xcode_app="/Applications/Xcode_${PREFERRED_XCODE}.app"
+          if [[ ! -d "$xcode_app" ]]; then
+            xcode_app="$(find /Applications -maxdepth 1 -type d -name 'Xcode_*.app' -print -quit)"
+          fi
+          test -d "$xcode_app"
+          sudo xcode-select -s "$xcode_app/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install pinned Flutter main
+        shell: bash
+        env:
+          REQUESTED_FLUTTER_REVISION: ${{ inputs.flutter_revision }}
+        run: |
+          set -euo pipefail
+          revision="$REQUESTED_FLUTTER_REVISION"
+          if [[ -z "$revision" ]]; then
+            revision="$(tr -d '[:space:]' < .flutter-version)"
+          fi
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          flutter_root="$RUNNER_TEMP/flutter"
+          git clone \
+            --filter=blob:none \
+            --no-checkout \
+            --branch main \
+            https://github.com/flutter/flutter.git \
+            "$flutter_root"
+          git -C "$flutter_root" fetch --depth 1 origin "$revision"
+          git -C "$flutter_root" checkout --detach "$revision"
+          echo "FLUTTER_ROOT=$flutter_root" >> "$GITHUB_ENV"
+          echo "$flutter_root/bin" >> "$GITHUB_PATH"
+          "$flutter_root/bin/flutter" --version
+          "$flutter_root/bin/flutter" config --no-analytics
+
+      - name: Restore CocoaPods cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ios/Pods
+          key: ${{ runner.os }}-pods-${{ hashFiles('ios/Podfile', 'native/fvp/mdk.podspec', 'pubspec.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pods-
+
+      - name: Validate iPad port invariants
+        run: python3 tool/check-ipad-port.py
+
+      - name: Resolve Dart dependencies
+        run: flutter pub get
+
+      - name: Precache iOS engine artifacts
+        run: flutter precache --ios
+
+      - name: Install pods and MDK
+        shell: bash
+        env:
+          MDK_BASE_URL: ${{ inputs.mdk_base_url }}
+        run: |
+          set -euo pipefail
+          command -v pod >/dev/null || brew install cocoapods
+          pod --version
+          cd ios
+          if ! pod install; then
+            echo "Mirrored MDK download failed; retrying with GitHub."
+            MDK_BASE_URL='https://github.com/wang-bin/mdk-sdk/releases/download/v0.39.0' pod install
+          fi
+
+      - name: Build unsigned iOS app
+        shell: bash
+        env:
+          MDK_BASE_URL: ${{ inputs.mdk_base_url }}
+        run: |
+          set -euo pipefail
+          flutter build ios --release --no-codesign --no-pub
+
+      - name: Package unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(awk '/^version:/ { print $2; exit }' pubspec.yaml)"
+          app="build/ios/iphoneos/Runner.app"
+          test -d "$app"
+          rm -rf build/ios/ipa-unsigned
+          mkdir -p build/ios/ipa-unsigned/Payload
+          cp -R "$app" build/ios/ipa-unsigned/Payload/Runner.app
+          (
+            cd build/ios/ipa-unsigned
+            ditto -c -k --sequesterRsrc --keepParent Payload \
+              "BiliSail-${version}-unsigned.ipa"
+            shasum -a 256 "BiliSail-${version}-unsigned.ipa" \
+              > "BiliSail-${version}-unsigned.ipa.sha256"
+          )
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: BiliSail-iPad-unsigned
+          path: |
+            build/ios/ipa-unsigned/*.ipa
+            build/ios/ipa-unsigned/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Validate signing secrets
+        if: inputs.sign_ipa
+        shell: bash
+        env:
+          CERTIFICATE: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_SIGNING_IDENTITY: ${{ secrets.IOS_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ -n "$CERTIFICATE" ]] || missing+=(IOS_CERTIFICATE_P12_BASE64)
+          [[ -n "$CERTIFICATE_PASSWORD" ]] || missing+=(IOS_CERTIFICATE_PASSWORD)
+          [[ -n "$PROFILE" ]] || missing+=(IOS_PROVISIONING_PROFILE_BASE64)
+          if (( ${#missing[@]} )); then
+            printf '::error::Missing signing secret(s): %s\n' "${missing[*]}"
+            exit 1
+          fi
+
+      - name: Import signing certificate and profile
+        if: inputs.sign_ipa
+        shell: bash
+        env:
+          CERTIFICATE: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_SIGNING_IDENTITY: ${{ secrets.IOS_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/bilisail-signing.keychain-db"
+          keychain_pass="$(uuidgen)"
+          printf '%s' "$CERTIFICATE" | base64 -D > "$RUNNER_TEMP/certificate.p12"
+          printf '%s' "$PROFILE" | base64 -D > "$RUNNER_TEMP/profile.mobileprovision"
+          security create-keychain -p "$keychain_pass" "$keychain"
+          security default-keychain -s "$keychain"
+          security unlock-keychain -p "$keychain_pass" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" \
+            -k "$keychain" \
+            -P "$CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: \
+            -s \
+            -k "$keychain_pass" \
+            "$keychain"
+          security find-identity -v -p codesigning "$keychain"
+          profile_plist="$RUNNER_TEMP/profile.plist"
+          security cms -D -i "$RUNNER_TEMP/profile.mobileprovision" > "$profile_plist"
+          profile_uuid="$(plutil -extract UUID raw -o - "$profile_plist")"
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$RUNNER_TEMP/profile.mobileprovision" \
+            "$HOME/Library/MobileDevice/Provisioning Profiles/${profile_uuid}.mobileprovision"
+          echo "IOS_PROFILE_PATH=$RUNNER_TEMP/profile.mobileprovision" >> "$GITHUB_ENV"
+          echo "IOS_KEYCHAIN_PATH=$keychain" >> "$GITHUB_ENV"
+          identity="${IOS_SIGNING_IDENTITY:-}"
+          if [[ -z "$identity" ]]; then
+            identity="$(security find-identity -v -p codesigning "$keychain" \
+              | sed -n 's/.*"\(.*\)"/\1/p' | head -n 1)"
+          fi
+          test -n "$identity"
+          echo "IOS_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      - name: Sign IPA
+        if: inputs.sign_ipa
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(awk '/^version:/ { print $2; exit }' pubspec.yaml)"
+          source_app="build/ios/iphoneos/Runner.app"
+          signed_root="build/ios/ipa-signed"
+          rm -rf "$signed_root"
+          mkdir -p "$signed_root/Payload"
+          cp -R "$source_app" "$signed_root/Payload/Runner.app"
+          cp "$IOS_PROFILE_PATH" "$signed_root/Payload/Runner.app/embedded.mobileprovision"
+          codesign \
+            --force \
+            --deep \
+            --timestamp=none \
+            --sign "$IOS_SIGNING_IDENTITY" \
+            --entitlements ios/Runner/Runner.entitlements \
+            "$signed_root/Payload/Runner.app"
+          codesign --verify --deep --strict --verbose=2 "$signed_root/Payload/Runner.app"
+          (
+            cd "$signed_root"
+            ditto -c -k --sequesterRsrc --keepParent Payload \
+              "BiliSail-${version}-signed.ipa"
+            shasum -a 256 "BiliSail-${version}-signed.ipa" \
+              > "BiliSail-${version}-signed.ipa.sha256"
+          )
+
+      - name: Upload signed IPA
+        if: inputs.sign_ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: BiliSail-iPad-signed
+          path: |
+            build/ios/ipa-signed/*.ipa
+            build/ios/ipa-signed/*.sha256
+          if-no-files-found: error
+          retention-days: 14

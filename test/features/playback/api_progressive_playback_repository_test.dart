@@ -66,6 +66,21 @@ void main() {
               'https://www.bilibili.com/',
             ),
       );
+      final alternate = selectPlaybackSource(
+        media,
+        requestedAudioOnly: false,
+        isLive: false,
+        requestedLiveLine: 0,
+        videoCdnIndex: 1,
+      );
+      expect(
+        alternate.source,
+        isA<ProgressiveSource>().having(
+          (source) => source.media.uri,
+          'alternate uri',
+          media.video.urls[1],
+        ),
+      );
     },
   );
 }

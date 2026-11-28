@@ -105,7 +105,10 @@ final class ApiDownloadSourceRepository implements DownloadSourceRepository {
 
   static DownloadVideoOption? _videoOption(ApiMediaTrack track) {
     final codec = VideoCodecPreference.fromCodec(track.codecs);
-    if (codec == null || track.id <= 0 || !_hasDownloadSource(track)) {
+    if (codec == null ||
+        codec == VideoCodecPreference.av1 ||
+        track.id <= 0 ||
+        !_hasDownloadSource(track)) {
       return null;
     }
     return (quality: track.id, codec: codec);
