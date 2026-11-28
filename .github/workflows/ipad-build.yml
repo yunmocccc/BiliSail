@@ -92,7 +92,9 @@ jobs:
         run: python3 tool/check-ipad-port.py
 
       - name: Resolve Dart dependencies
-        run: flutter pub get
+        run: |
+          flutter clean
+          flutter pub get
 
       - name: Precache iOS engine artifacts
         run: flutter precache --ios
